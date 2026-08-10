@@ -7,10 +7,17 @@
 		<Company>puls cloud development GmbH</Company>
 		<Authors>Puls Team</Authors>
 		<Copyright>puls cloud development GmbH</Copyright>
-		<Version>8.0.3</Version>
-		<AssemblyVersion>8.0.3.0</AssemblyVersion>
-		<FileVersion>8.0.3.0</FileVersion>
+		<Version>8.0.4</Version>
+		<AssemblyVersion>8.0.4.0</AssemblyVersion>
+		<FileVersion>8.0.4.0</FileVersion>
 		<PackageReleaseNotes>
+			8.0.4 QueryResultConnectionsShouldNotBeCyclic now reports the actual cyclic type(s) via
+			      AssertFailingTypes instead of throwing a bare, unattributed exception, and can be
+			      exempted per-type via the existing RuleEngine.IgnoredRules mechanism — needed for
+			      intentional tree/recursive query-result DTOs. Also fixes a second, separate
+			      stack-overflow site (ArchRule.AssertIsImmutable, backing
+			      ValueObjects_should_be_immutable) with the same visited-type cycle detection
+			      approach as 8.0.3.
 			8.0.3 Fix stack overflow in type-graph rules (BeInitOnly, HaveAConstructorMatchesWithFieldsAndPropsNames,
 			      ComplexPropertiesAndFieldsInheritDefiendTypes) when a type is self-referencing or part of a
 			      mutual-recursion cycle; replaced the fixed-depth-10 cutoff with proper visited-type cycle detection.
