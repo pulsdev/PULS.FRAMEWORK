@@ -206,31 +206,43 @@ namespace Puls.ArchRules
             AssertFailingTypes(failingTypes);
         }
 
-        private static bool AssertIsImmutable(Type type, int depth = 0)
+        private static bool AssertIsImmutable(Type type, HashSet<Type> visiting = null)
         {
-            if (depth >= 10)
-            {
-                throw new StackOverflowException();
-            }
-            if (type.IsPrimitive())
+            visiting ??= new HashSet<Type>();
+            // A type reappearing on its own recursion path is a cycle (e.g. a self-referencing
+            // tree node), not a violation — treat it as satisfied and let the ancestor call's own
+            // result stand, rather than aborting via a fixed depth cutoff.
+            if (!visiting.Add(type))
             {
                 return true;
             }
-            if (type.GetFields().Any(x => !x.IsInitOnly) || type.GetProperties().Any(x => x.CanWrite))
-            {
-                return false;
-            }
 
-            var ok = true;
-            foreach (var item in type.GetFields().SelectMany(x => x.FieldType.GetUnderlyingTypes()))
+            try
             {
-                ok &= AssertIsImmutable(item, depth + 1);
+                if (type.IsPrimitive())
+                {
+                    return true;
+                }
+                if (type.GetFields().Any(x => !x.IsInitOnly) || type.GetProperties().Any(x => x.CanWrite))
+                {
+                    return false;
+                }
+
+                var ok = true;
+                foreach (var item in type.GetFields().SelectMany(x => x.FieldType.GetUnderlyingTypes()))
+                {
+                    ok &= AssertIsImmutable(item, visiting);
+                }
+                foreach (var item in type.GetProperties().SelectMany(x => x.PropertyType.GetUnderlyingTypes()))
+                {
+                    ok &= AssertIsImmutable(item, visiting);
+                }
+                return ok;
             }
-            foreach (var item in type.GetProperties().SelectMany(x => x.PropertyType.GetUnderlyingTypes()))
+            finally
             {
-                ok &= AssertIsImmutable(item, depth + 1);
+                visiting.Remove(type);
             }
-            return ok;
         }
 
         protected Type GetArrayElementType(Type type)
