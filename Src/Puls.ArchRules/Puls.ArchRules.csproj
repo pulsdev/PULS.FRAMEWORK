@@ -7,10 +7,14 @@
 		<Company>puls cloud development GmbH</Company>
 		<Authors>Puls Team</Authors>
 		<Copyright>puls cloud development GmbH</Copyright>
-		<Version>8.0.2</Version>
-		<AssemblyVersion>8.0.0.0</AssemblyVersion>
-		<FileVersion>8.0.0.0</FileVersion>
+		<Version>8.0.3</Version>
+		<AssemblyVersion>8.0.3.0</AssemblyVersion>
+		<FileVersion>8.0.3.0</FileVersion>
 		<PackageReleaseNotes>
+			8.0.3 Fix stack overflow in type-graph rules (BeInitOnly, HaveAConstructorMatchesWithFieldsAndPropsNames,
+			      ComplexPropertiesAndFieldsInheritDefiendTypes) when a type is self-referencing or part of a
+			      mutual-recursion cycle; replaced the fixed-depth-10 cutoff with proper visited-type cycle detection.
+			8.0.2 Initial Project
 			8.0.0 Initial Project
 		</PackageReleaseNotes>
 	</PropertyGroup>
@@ -22,6 +26,10 @@
 
 	<ItemGroup>
 	  <ProjectReference Include="..\Puls.Cloud.Framework\Puls.Cloud.Framework.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="Puls.ArchRules.UnitTests" />
 	</ItemGroup>
 
 </Project>

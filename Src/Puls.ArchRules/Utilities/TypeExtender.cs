@@ -149,28 +149,42 @@ namespace Puls.ArchRules.Utilities
             return ok;
         }
 
-        public static bool IsInitOnly(this Type type, int depth = 0)
+        public static bool IsInitOnly(this Type type, HashSet<Type> visiting = null)
         {
-            if (depth == 10)
-            {
-                throw new StackOverflowException();
-            }
-            if (type.IsPrimitive())
+            visiting ??= new HashSet<Type>();
+            // A type reappearing on its own recursion path is a cycle (e.g. a self-referencing
+            // tree node), not a violation — nothing further down that branch can disprove what
+            // the ancestor call is already in the middle of checking, so treat it as satisfied
+            // and let the ancestor's own result stand.
+            if (!visiting.Add(type))
             {
                 return true;
             }
-            var ok = type
-                .GetFields()
-                .Where(x => !x.FieldType.IsPrimitive())
-                .SelectMany(x => x.FieldType.GetUnderlyingTypes())
-                .All(x => x.IsInitOnly(depth + 1));
-            ok &= type
-                .GetProperties()
-                .Where(x => !x.PropertyType.IsPrimitive())
-                .SelectMany(x => x.PropertyType.GetUnderlyingTypes())
-                .All(x => x.IsInitOnly(depth + 1));
 
-            return ok & !(type.GetFields().Any(x => !x.IsInitOnly) || type.GetProperties().Any(x => x.CanWrite && !x.IsInitOnly()));
+            try
+            {
+                if (type.IsPrimitive())
+                {
+                    return true;
+                }
+                var ok = type
+                    .GetFields()
+                    .Where(x => !x.FieldType.IsPrimitive())
+                    .SelectMany(x => x.FieldType.GetUnderlyingTypes())
+                    .All(x => x.IsInitOnly(visiting));
+                ok &= type
+                    .GetProperties()
+                    .Where(x => !x.PropertyType.IsPrimitive())
+                    .SelectMany(x => x.PropertyType.GetUnderlyingTypes())
+                    .All(x => x.IsInitOnly(visiting));
+
+                return ok & !(type.GetFields().Any(x => !x.IsInitOnly) || type.GetProperties().Any(x => x.CanWrite && !x.IsInitOnly()));
+            }
+            finally
+            {
+                // Backtrack so a sibling branch (not an ancestor) can still visit this type fresh.
+                visiting.Remove(type);
+            }
         }
 
         public static bool IsInitOnly(this PropertyInfo property)
@@ -189,23 +203,33 @@ namespace Puls.ArchRules.Utilities
             return setMethodReturnParameterModifiers.Contains(typeof(System.Runtime.CompilerServices.IsExternalInit));
         }
 
-        public static bool HaveAConstructorMatchesWithFieldsAndPropsNames(this Type type, BindingFlags constructorBinding = BindingFlags.Default, int depth = 0)
+        public static bool HaveAConstructorMatchesWithFieldsAndPropsNames(this Type type, BindingFlags constructorBinding = BindingFlags.Default, HashSet<Type> visiting = null)
         {
-            if (depth == 10)
+            visiting ??= new HashSet<Type>();
+            if (!visiting.Add(type))
             {
-                throw new StackOverflowException();
+                return true;
             }
-            var ok = type
-                .GetFields()
-                .Where(x => !x.FieldType.IsSimple())
-                .SelectMany(x => x.FieldType.GetUnderlyingTypes())
-                .All(x => x.HaveAConstructorMatchesWithFieldsAndPropsNames(constructorBinding, depth + 1));
 
-            ok &= type
-                .GetProperties()
-                .Where(x => !x.PropertyType.IsSimple())
-                .SelectMany(x => x.PropertyType.GetUnderlyingTypes())
-                .All(x => x.HaveAConstructorMatchesWithFieldsAndPropsNames(constructorBinding, depth + 1));
+            bool ok;
+            try
+            {
+                ok = type
+                    .GetFields()
+                    .Where(x => !x.FieldType.IsSimple())
+                    .SelectMany(x => x.FieldType.GetUnderlyingTypes())
+                    .All(x => x.HaveAConstructorMatchesWithFieldsAndPropsNames(constructorBinding, visiting));
+
+                ok &= type
+                    .GetProperties()
+                    .Where(x => !x.PropertyType.IsSimple())
+                    .SelectMany(x => x.PropertyType.GetUnderlyingTypes())
+                    .All(x => x.HaveAConstructorMatchesWithFieldsAndPropsNames(constructorBinding, visiting));
+            }
+            finally
+            {
+                visiting.Remove(type);
+            }
 
             if (!ok)
             {
@@ -280,69 +304,78 @@ namespace Puls.ArchRules.Utilities
                 .Any(x => x.Count() > 1);
         }
 
-        public static bool ComplexPropertiesAndFieldsInheritDefiendTypes(this Type type, List<Type> definedTypes, BindingFlags bindingFlags, int depth = 0)
+        public static bool ComplexPropertiesAndFieldsInheritDefiendTypes(this Type type, List<Type> definedTypes, BindingFlags bindingFlags, HashSet<Type> visiting = null)
         {
-            bool ok = true;
-            if (depth == 10)
+            visiting ??= new HashSet<Type>();
+            if (!visiting.Add(type))
             {
-                throw new StackOverflowException();
+                return true;
             }
 
-            var fields = type.GetFields(bindingFlags).Where(x => !x.FieldType.IsSimple());
-            var properties = type.GetProperties(bindingFlags).Where(x => !x.PropertyType.IsSimple());
-
-            foreach (var field in fields)
+            try
             {
-                if (definedTypes.Contains(field.FieldType))
-                {
-                    ok &= field.FieldType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, depth + 1);
-                }
-                else
-                {
-                    ok &= field.FieldType.CheckType(definedTypes, bindingFlags, depth + 1);
-                }
-            }
+                bool ok = true;
 
-            foreach (var property in properties)
-            {
-                if (definedTypes.Contains(property.PropertyType))
+                var fields = type.GetFields(bindingFlags).Where(x => !x.FieldType.IsSimple());
+                var properties = type.GetProperties(bindingFlags).Where(x => !x.PropertyType.IsSimple());
+
+                foreach (var field in fields)
                 {
-                    ok &= property.PropertyType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, depth + 1);
-                    if (!ok)
+                    if (definedTypes.Contains(field.FieldType))
                     {
-                        Console.WriteLine("");
+                        ok &= field.FieldType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, visiting);
+                    }
+                    else
+                    {
+                        ok &= field.FieldType.CheckType(definedTypes, bindingFlags, visiting);
                     }
                 }
-                else if (property.PropertyType.IsGenericType && property.PropertyType.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>))
+
+                foreach (var property in properties)
                 {
-                    ok &= property.PropertyType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, depth + 1);
+                    if (definedTypes.Contains(property.PropertyType))
+                    {
+                        ok &= property.PropertyType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, visiting);
+                        if (!ok)
+                        {
+                            Console.WriteLine("");
+                        }
+                    }
+                    else if (property.PropertyType.IsGenericType && property.PropertyType.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>))
+                    {
+                        ok &= property.PropertyType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, visiting);
+                    }
+                    else if (property.PropertyType.IsGenericType && property.PropertyType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+                    {
+                        ok &= property.PropertyType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, visiting);
+                    }
+                    else
+                    {
+                        ok &= property.PropertyType.CheckType(definedTypes, bindingFlags, visiting);
+                    }
                 }
-                else if (property.PropertyType.IsGenericType && property.PropertyType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-                {
-                    ok &= property.PropertyType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, depth + 1);
-                }
-                else
-                {
-                    ok &= property.PropertyType.CheckType(definedTypes, bindingFlags, depth + 1);
-                }
+                return ok;
             }
-            return ok;
+            finally
+            {
+                visiting.Remove(type);
+            }
         }
 
-        public static bool CheckType(this Type type, List<Type> definedTypes, BindingFlags bindingFlags, int depth = 0)
+        public static bool CheckType(this Type type, List<Type> definedTypes, BindingFlags bindingFlags, HashSet<Type> visiting = null)
         {
             if (type.IsArray)
             {
                 if (definedTypes.Contains(type.GetElementType()))
                 {
-                    return type.GetElementType().ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, depth + 1);
+                    return type.GetElementType().ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, visiting);
                 }
             }
             else if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Nullable<>))
             {
                 if (definedTypes.Contains(type.GetGenericArguments()[0]))
                 {
-                    return type.GetGenericArguments()[0].ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, depth + 1);
+                    return type.GetGenericArguments()[0].ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, visiting);
                 }
             }
             else if (type.IsGenericType && typeof(ICollection).IsAssignableFrom(type.GetGenericTypeDefinition()))
@@ -351,7 +384,7 @@ namespace Puls.ArchRules.Utilities
                 {
                     if (definedTypes.Contains(genericType))
                     {
-                        return genericType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, depth + 1);
+                        return genericType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, visiting);
                     }
                 }
             }
@@ -361,7 +394,7 @@ namespace Puls.ArchRules.Utilities
                 {
                     if (definedTypes.Contains(genericType))
                     {
-                        return genericType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, depth + 1);
+                        return genericType.ComplexPropertiesAndFieldsInheritDefiendTypes(definedTypes, bindingFlags, visiting);
                     }
                 }
             }
