@@ -70,6 +70,17 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(new OutboxConfig { Name = outboxQueueName });
         services.AddSingleton(new InternalCommandConfig { QueueName = internalCommandMessageQueue });
 
+        // Optional "Outbox" / "InternalCommands" sections: how the session queues are read.
+        var outboxProcessingOptions = new OutboxProcessingOptions();
+        configuration.GetSection(OutboxProcessingOptions.SectionName).Bind(outboxProcessingOptions);
+        services.AddSingleton(outboxProcessingOptions);
+
+        var internalCommandProcessingOptions = new InternalCommandProcessingOptions();
+        configuration.GetSection(InternalCommandProcessingOptions.SectionName).Bind(internalCommandProcessingOptions);
+        services.AddSingleton(internalCommandProcessingOptions);
+
+        services.AddSingleton(sp => new NotificationHandlerLookup(sp.GetService<IServiceProviderIsService>()));
+
         services.AddSingleton<IQueueClientFactory, QueueClientFactory>();
         services.AddSingleton<ITopicClientFactory, TopicClientFactory>();
         services.AddSingleton<IQueueMessagePublisher, QueueMessagePublisher>();
