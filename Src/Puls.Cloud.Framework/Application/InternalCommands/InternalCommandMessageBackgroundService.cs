@@ -5,6 +5,7 @@ using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Puls.Cloud.Framework.Infrastructure.AzureServiceBus;
 
 namespace Puls.Cloud.Framework.Application.InternalCommands
 {
@@ -18,19 +19,17 @@ namespace Puls.Cloud.Framework.Application.InternalCommands
             ILogger<InternalCommandMessageBackgroundService> logger,
             ServiceBusClient serviceBusClient,
             IInternalMessageProcessor internalMessageProcessor,
-            IConfiguration configuration)
+            IConfiguration configuration,
+            InternalCommandProcessingOptions options = null)
         {
             _logger = logger;
             var serviceName = configuration.GetValue<string>("ServiceName").ToLower();
-            _serviceBusProcessor = serviceBusClient.CreateSessionProcessor($"{serviceName}-internalcommandmessage", new ServiceBusSessionProcessorOptions
-            {
-                AutoCompleteMessages = false,
-                MaxConcurrentSessions = 10, // Number of concurrent sessions to process
-                MaxConcurrentCallsPerSession = 5, // Messages processed concurrently per session
-                MaxAutoLockRenewalDuration = TimeSpan.FromMinutes(5),
-                PrefetchCount = 50, // Number of messages to prefetch
-                ReceiveMode = ServiceBusReceiveMode.PeekLock
-            });
+
+            // Settings from the "InternalCommands" configuration section; the defaults match the earlier fixed values
+            // plus a 1 s session idle timeout.
+            _serviceBusProcessor = serviceBusClient.CreateSessionProcessor(
+                $"{serviceName}-internalcommandmessage",
+                (options ?? new InternalCommandProcessingOptions()).ToProcessorOptions());
 
             _internalMessageProcessor = internalMessageProcessor;
 
