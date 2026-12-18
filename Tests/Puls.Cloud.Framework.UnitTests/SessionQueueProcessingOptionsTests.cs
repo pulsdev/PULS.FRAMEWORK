@@ -18,6 +18,7 @@ public class SessionQueueProcessingOptionsTests
         Assert.Equal(1, options.MaxConcurrentCallsPerSession);
         Assert.Equal(TimeSpan.FromSeconds(1), options.SessionIdleTimeout);
         Assert.Equal(0, options.PrefetchCount);
+        Assert.Equal(TimeSpan.FromMinutes(10), options.MaxAutoLockRenewalDuration);
         Assert.False(options.AutoCompleteMessages);
         Assert.Equal(ServiceBusReceiveMode.PeekLock, options.ReceiveMode);
         Assert.True(new OutboxProcessingOptions().SkipEventsWithoutHandlers);

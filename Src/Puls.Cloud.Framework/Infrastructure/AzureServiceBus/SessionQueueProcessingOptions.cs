@@ -75,6 +75,12 @@ public sealed class OutboxProcessingOptions : SessionQueueProcessingOptions
 {
     public const string SectionName = "Outbox";
 
+    public OutboxProcessingOptions()
+    {
+        // As before; handlers are awaited inside the message lock now.
+        MaxAutoLockRenewalDuration = TimeSpan.FromMinutes(10);
+    }
+
     /// <summary>
     /// Store no outbox message for a domain event that has no notification handler. Publishing it later would do
     /// nothing, so it only costs a Cosmos write, a queue message and a session.

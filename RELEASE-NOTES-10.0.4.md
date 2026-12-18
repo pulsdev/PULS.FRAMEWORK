@@ -4,7 +4,7 @@
 
 Outbox throughput. Only **PulsCloud.Cloud.Framework** changes; the other packages stay at 10.0.3.
 
-A bulk import in a JOST service left 19,000+ messages in `{service}-outboxmessages`, processed at about 10 per
+A bulk import in one service left 19,000+ messages in `{service}-outboxmessages`, processed at about 10 per
 minute. The outbox queue has one session per aggregate, and the session processor set no `SessionIdleTimeout`, so
 after each aggregate's 1–3 messages every session slot waited the client's `TryTimeout` (60 s) before it took the next
 session: 10 slots × 1 session per minute ≈ 600 aggregates per hour.
@@ -21,7 +21,7 @@ configuration sections `Outbox` and `InternalCommands` (`OutboxProcessingOptions
 | `MaxConcurrentCallsPerSession` | 1 (was 5) | 5 (unchanged) |
 | `SessionIdleTimeout` | 00:00:01 (was 60 s) | 00:00:01 (was 60 s) |
 | `PrefetchCount` | 0 (was 50) | 50 (unchanged) |
-| `MaxAutoLockRenewalDuration` | 00:05:00 (was 10 min) | 00:05:00 (unchanged) |
+| `MaxAutoLockRenewalDuration` | 00:10:00 (unchanged) | 00:05:00 (unchanged) |
 | `MaxDeliveryAttempts` | 5 | 5 (not used yet) |
 | `RetryDelay` / `MaxRetryDelay` | 00:00:02 / 00:00:30 | (not used yet) |
 | `SkipEventsWithoutHandlers` | true | – |
@@ -53,7 +53,9 @@ event as before.
 
 ## Behaviour changes for consumers
 
-- **Notification handlers can run more than once** when a handler of the same event fails and the message is retried.
+- **Notification handlers can run more than once.** MediatR runs an event's handlers one after another and stops at the
+  first exception; on retry the handlers before it run again. Handlers that publish integration events or schedule
+  mails or other commands can then do so twice (before 10.0.4 the handlers after the failing one were lost instead).
   Handlers must be idempotent.
 - **Handler failures are visible:** failed messages are retried and then dead-lettered instead of being completed.
   Watch the outbox dead-letter queue.
