@@ -10,87 +10,108 @@ using static Puls.Cloud.Framework.DirectOperations.DirectUnitOfWork;
 
 namespace Puls.Cloud.Framework.Infrastructure.Configuration.Processing.Outbox
 {
+    /// <summary>
+    /// Publishes the domain event of one outbox message and waits for its handlers. On success the outbox document is
+    /// deleted. On failure the error is written to the document and the exception is rethrown, so the outbox
+    /// background service can abandon the queue message for another delivery, or dead-letter it.
+    /// </summary>
     public class OutboxMessageProcessor : IOutboxMessageProcessor
     {
         private readonly IOutboxMessageRepository _outboxRepository;
         private readonly ILogger<OutboxMessageProcessor> _logger;
         private readonly IApplicationAssemblyResolver _assemblyResolver;
+        private readonly IServiceScopeFactory _scopeFactory;
 
         public OutboxMessageProcessor(IOutboxMessageRepository outboxRepository,
             ILogger<OutboxMessageProcessor> logger,
-            IApplicationAssemblyResolver assemblyResolver)
+            IApplicationAssemblyResolver assemblyResolver,
+            IServiceScopeFactory scopeFactory = null)
         {
             _outboxRepository = outboxRepository;
             _logger = logger;
             _assemblyResolver = assemblyResolver;
+            _scopeFactory = scopeFactory;
         }
 
         public async Task ProcessMessageAsync(string messageBody)
         {
+            var reference = JsonConvert.DeserializeObject<OutboxMessageReference>(messageBody)
+                ?? throw new InvalidOperationException("The outbox queue message has no body.");
+            var id = reference.Id.ToString();
+
+            var outboxMessage = await _outboxRepository.GetByIdAsync(id, id);
+            if (outboxMessage == null)
+            {
+                _logger.LogWarning("Outbox message not found: {MessageId}", reference.Id);
+                return;
+            }
+
+            if (outboxMessage.ProcessedDate is not null)
+            {
+                _logger.LogInformation("Message already processed: {MessageId}", reference.Id);
+                return;
+            }
+
             try
             {
-                // Deserialize the reference message
-                var reference = JsonConvert.DeserializeObject<OutboxMessageReference>(messageBody);
-
-                // Get the outbox message from Cosmos DB
-                var outboxMessage = await _outboxRepository.GetByIdAsync(reference.Id.ToString(), reference.Id.ToString());
-
-                if (outboxMessage == null)
-                {
-                    _logger.LogWarning("Outbox message not found: {MessageId}", reference.Id);
-                    return;
-                }
-
-                if (outboxMessage.ProcessedDate is not null)
-                {
-                    _logger.LogInformation("Message already processed: {MessageId}", reference.Id);
-                    return;
-                }
-
-                // Deserialize and execute the notification
-                await ExecuteDomainEventNotificationAsync(outboxMessage);
-
-                _logger.LogInformation("Successfully processed outbox message: {MessageId}", outboxMessage.Id);
+                await PublishAsync(outboxMessage);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error processing outbox message: {MessageBody}", messageBody);
+                await RecordErrorAsync(outboxMessage, ex);
+                throw;
             }
+
+            try
+            {
+                await _outboxRepository.DeleteAsync(id, id);
+            }
+            catch (Exception ex)
+            {
+                // The handlers have run. Failing here would deliver the message again and run them twice.
+                _logger.LogWarning(ex, "Outbox message {MessageId} was processed but could not be deleted", outboxMessage.Id);
+            }
+
+            _logger.LogInformation("Successfully processed outbox message: {MessageId}", outboxMessage.Id);
         }
 
-        private async Task ExecuteDomainEventNotificationAsync(OutboxMessage outboxMessage)
+        private async Task PublishAsync(OutboxMessage outboxMessage)
         {
-            var outboxMessageDataType = Type.GetType(outboxMessage.Type);
-            if (outboxMessageDataType == null)
+            var notificationType = Type.GetType(outboxMessage.Type)
+                ?? throw new InvalidOperationException($"Could not resolve message type: {outboxMessage.Type}");
+
+            var notification = JsonConvert.DeserializeObject(outboxMessage.Data, notificationType)
+                ?? throw new InvalidOperationException($"Outbox message {outboxMessage.Id} has no data.");
+
+            using var scope = CreateScope();
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+            await mediator.Publish(notification);
+        }
+
+        private IServiceScope CreateScope()
+        {
+            var serviceProvider = ServiceCompositionRoot.ServiceProvider;
+            if (serviceProvider != null)
             {
-                throw new InvalidOperationException($"Could not resolve message type: {outboxMessage.Type}");
+                return serviceProvider.CreateScope();
             }
 
-            var domainEventNotification = JsonConvert.DeserializeObject(outboxMessage.Data, outboxMessageDataType) as dynamic;
+            return _scopeFactory?.CreateScope()
+                ?? throw new InvalidOperationException("No service provider: call ServiceCompositionRoot.SetServiceProvider at startup.");
+        }
 
-            _ = Task.Run(async () =>
+        private async Task RecordErrorAsync(OutboxMessage outboxMessage, Exception exception)
+        {
+            // ProcessedDate stays empty: the message is delivered again, and a dead-lettered one can be resubmitted.
+            outboxMessage.Error = exception.ToString();
+            try
             {
-                // this scope will live for the lifetime of the Send(...)
-                using var scope = ServiceCompositionRoot.ServiceProvider.CreateScope();
-
-                var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
-
-                try
-                {
-                    await mediator.Publish((dynamic)domainEventNotification);
-                    await _outboxRepository.DeleteAsync(outboxMessage.Id.ToString(), outboxMessage.Id.ToString());
-                    Console.WriteLine($"Notification fired!");
-                }
-                catch (Exception ex)
-                {
-                    outboxMessage.ProcessedDate = DateTime.UtcNow;
-                    outboxMessage.Error = ex.ToString();
-                    await _outboxRepository.UpdateAsync(outboxMessage);
-                    Console.Error.WriteLine($"Fire-and-forget notification failed: {ex}");
-                }
-            });
-
-            await Task.CompletedTask; // Placeholder for the actual send operation
+                await _outboxRepository.UpdateAsync(outboxMessage);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not record the error of outbox message {MessageId}", outboxMessage.Id);
+            }
         }
     }
 }

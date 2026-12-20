@@ -11,6 +11,7 @@ using Puls.Cloud.Framework.DirectOperations.Helpers;
 using Puls.Cloud.Framework.DirectOperations.Repositories;
 using Puls.Cloud.Framework.Infrastructure.AzureServiceBus;
 using Puls.Cloud.Framework.Infrastructure.Configuration;
+using Puls.Cloud.Framework.Infrastructure.Configuration.Processing.Outbox;
 using Microsoft.Extensions.Logging;
 
 namespace Puls.Cloud.Framework.DirectOperations;
@@ -27,6 +28,8 @@ internal partial class DirectUnitOfWork : IDirectUnitOfWork
     private readonly IOutboxMessageRepository _outboxRepository;
     private readonly IApplicationAssemblyResolver _assemblyResolver;
     private readonly ConcurrencyRetryConfig _retryConfig;
+    private readonly OutboxProcessingOptions _outboxOptions;
+    private readonly NotificationHandlerLookup _notificationHandlerLookup;
 
     private bool _committed;
 
@@ -39,8 +42,12 @@ internal partial class DirectUnitOfWork : IDirectUnitOfWork
         IOutboxMessageRepository outboxRepository,
         IContainerFactory containerFactory,
         IApplicationAssemblyResolver assemblyResolver,
-        ConcurrencyRetryConfig retryConfig = null)
+        ConcurrencyRetryConfig retryConfig = null,
+        OutboxProcessingOptions outboxOptions = null,
+        NotificationHandlerLookup notificationHandlerLookup = null)
     {
+        _outboxOptions = outboxOptions ?? new OutboxProcessingOptions();
+        _notificationHandlerLookup = notificationHandlerLookup;
         _messagePublisher = messagePublisher;
         _outboxConfig = outboxConfig;
 
@@ -163,6 +170,12 @@ internal partial class DirectUnitOfWork : IDirectUnitOfWork
 
         foreach (var domainEvent in domainEvents)
         {
+            if (!NeedsOutboxMessage(domainEvent.GetType()))
+            {
+                _logger.LogDebug("No notification handler for domain event {EventType}; no outbox message stored", domainEvent.GetType().Name);
+                continue;
+            }
+
             try
             {
                 var outboxMessage = OutboxMessageFactory.CreateFrom(domainEvent, _assemblyResolver.Resolve());
@@ -188,6 +201,11 @@ internal partial class DirectUnitOfWork : IDirectUnitOfWork
 
         return outboxMessageReferences;
     }
+
+    private bool NeedsOutboxMessage(Type eventType) =>
+        !_outboxOptions.SkipEventsWithoutHandlers
+        || _notificationHandlerLookup is null
+        || _notificationHandlerLookup.HasHandler(eventType);
 
     private void ClearAllTransactions()
     {
